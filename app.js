@@ -8,29 +8,86 @@
     (typeof CHAPTER_4 !== "undefined" ? CHAPTER_4 : [])
   ).filter(function (q) { return q && q.answer != null && Array.isArray(q.choices) && q.choices.length > 0; });
 
-  var STORAGE_KEY = "fireapp_progress_v1";
+  var BY_ID = {};
+  ALL.forEach(function (q) { BY_ID[q.id] = q; });
 
-  function loadProgress() {
+  var STORAGE_KEY = "fireapp_progress_v1";
+  var SESSION_KEY = "fireapp_sessions_v1";
+
+  function loadJSON(key) {
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
+      var raw = localStorage.getItem(key);
       return raw ? JSON.parse(raw) : {};
     } catch (e) { return {}; }
   }
-  function saveProgress(p) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(p)); } catch (e) {}
+  function saveJSON(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {}
   }
-  var progress = loadProgress();
+  var progress = loadJSON(STORAGE_KEY);
 
   function markResult(id, correct) {
     if (!progress[id]) progress[id] = { seen: 0, correct: 0, lastWrong: false };
     progress[id].seen++;
     if (correct) progress[id].correct++;
     progress[id].lastWrong = !correct;
-    saveProgress(progress);
+    saveJSON(STORAGE_KEY, progress);
   }
 
   function wrongIds() {
     return Object.keys(progress).filter(function (id) { return progress[id].lastWrong; });
+  }
+
+  // ---- in-progress sessions (resume) ----
+  // sessionKey -> { label, chapter, mode, ids, idx, selected, answered, results, correctCount, updated }
+  var sessions = loadJSON(SESSION_KEY);
+
+  function saveSession() {
+    if (!state.sessionKey) return;
+    sessions[state.sessionKey] = {
+      label: state.quizLabel,
+      chapter: state.chapter,
+      mode: state.mode,
+      ids: state.queue.map(function (q) { return q.id; }),
+      idx: state.idx,
+      selected: state.selected,
+      answered: state.answered,
+      results: state.results,
+      correctCount: state.correctCount,
+      updated: Date.now()
+    };
+    saveJSON(SESSION_KEY, sessions);
+  }
+
+  function clearSession(key) {
+    if (!key || !sessions[key]) return;
+    delete sessions[key];
+    saveJSON(SESSION_KEY, sessions);
+  }
+
+  function chapterKey(chName) { return "ch:" + chName; }
+  function sectionKey(chName, sec) { return "sec:" + chName + "|" + sec; }
+
+  function resumeSession(key) {
+    var s = sessions[key];
+    if (!s) return;
+    var queue = s.ids.map(function (id) { return BY_ID[id]; }).filter(Boolean);
+    if (queue.length === 0) { clearSession(key); render(); return; }
+    state.view = "quiz";
+    state.sessionKey = key;
+    state.chapter = s.chapter;
+    state.mode = s.mode || "normal";
+    state.quizLabel = s.label;
+    state.queue = queue;
+    state.idx = Math.min(s.idx, queue.length - 1);
+    state.selected = s.selected;
+    state.answered = !!s.answered;
+    state.results = s.results || {};
+    tally();
+    render();
+  }
+
+  function sessionText(s) {
+    return (s.idx + 1) + " / " + s.ids.length + " 問目から";
   }
 
   // ---- data grouping ----
@@ -56,16 +113,27 @@
   var state = {
     view: "home",
     chapter: null,
-    section: null,   // null = whole chapter
     queue: [],
     idx: 0,
     selected: null,
     answered: false,
+    results: {},     // question id -> true/false for this run
     correctCount: 0,
     wrongList: [],
     shuffle: false,
-    mode: "normal"   // normal | review
+    mode: "normal",  // normal | review
+    sessionKey: null,
+    pick: null       // { label, list, key } for the question picker view
   };
+
+  function tally() {
+    state.correctCount = 0;
+    state.wrongList = [];
+    state.queue.forEach(function (q) {
+      if (state.results[q.id] === true) state.correctCount++;
+      else if (state.results[q.id] === false) state.wrongList.push(q);
+    });
+  }
 
   function shuffleArr(arr) {
     var a = arr.slice();
@@ -99,8 +167,10 @@
     root.innerHTML = "";
     if (state.view === "home") root.appendChild(renderHome());
     else if (state.view === "chapter") root.appendChild(renderChapter());
+    else if (state.view === "pick") root.appendChild(renderPick());
     else if (state.view === "quiz") root.appendChild(renderQuiz());
     else if (state.view === "result") root.appendChild(renderResult());
+    window.scrollTo(0, 0);
   }
 
   function renderHome() {
@@ -112,6 +182,19 @@
       el("h1", {}, ["消防設備士 問題アプリ"]),
       el("p", { class: "lead" }, ["項目（章・単元）ごとに演習できます。全" + ALL.length + "問。"]),
     ]);
+
+    var keys = Object.keys(sessions).sort(function (a, b) { return sessions[b].updated - sessions[a].updated; });
+    if (keys.length > 0) {
+      wrap.appendChild(el("h2", {}, ["途中の問題"]));
+      keys.forEach(function (key) {
+        var s = sessions[key];
+        wrap.appendChild(el("div", { class: "card chapter-card resume-card", onclick: function () { resumeSession(key); } }, [
+          el("div", { class: "chapter-title" }, ["▶ 続きから: " + s.label]),
+          el("div", { class: "chapter-meta" }, [sessionText(s) + " ・ ここまで正解 " + (s.correctCount || 0) + " 問"])
+        ]));
+      });
+      wrap.appendChild(el("h2", {}, ["章を選ぶ"]));
+    }
 
     if (wrong.length > 0) {
       var reviewCard = el("div", { class: "card chapter-card", onclick: function () { startReviewWrong(); } }, [
@@ -149,32 +232,48 @@
     render();
   }
 
+  // One row/card for a question set: resume (if saved), start from #1, or pick a question.
+  function setControls(list, label, key) {
+    var s = sessions[key];
+    var btns = el("div", { class: "row-actions" });
+    if (s) {
+      btns.appendChild(el("button", { class: "primary", onclick: function () { resumeSession(key); } }, ["▶ 続きから（" + sessionText(s) + "）"]));
+      btns.appendChild(el("button", { onclick: function () { startQuiz(list, label, key, 0); } }, ["最初から"]));
+    } else {
+      btns.appendChild(el("button", { class: "primary", onclick: function () { startQuiz(list, label, key, 0); } }, ["1問目から"]));
+    }
+    btns.appendChild(el("button", { onclick: function () { openPick(list, label, key); } }, ["問題を選んで開始"]));
+    return btns;
+  }
+
   function renderChapter() {
     var c = chapters[state.chapter];
+    var chName = state.chapter;
     var wrap = el("div");
     wrap.appendChild(el("div", { class: "toprow" }, [
       el("button", { onclick: function () { state.view = "home"; render(); } }, ["← 戻る"]),
     ]));
-    wrap.appendChild(el("h1", {}, [state.chapter]));
+    wrap.appendChild(el("h1", {}, [chName]));
     wrap.appendChild(el("p", { class: "lead" }, [c.all.length + " 問"]));
 
-    wrap.appendChild(el("div", { class: "card chapter-card", onclick: function () { startQuiz(chName_all()); } }, [
+    var done = c.all.filter(function (q) { return progress[q.id]; }).length;
+    wrap.appendChild(el("div", { class: "card" }, [
       el("div", { class: "chapter-title" }, ["📘 この章をすべて解く"]),
-      el("div", { class: "chapter-meta" }, [c.all.length + " 問"])
+      el("div", { class: "chapter-meta" }, [c.all.length + " 問" + (done ? " ・ " + done + "済" : "")]),
+      setControls(c.all, chName, chapterKey(chName))
     ]));
-
-    function chName_all() { return c.all; }
 
     var list = el("div", { class: "section-list" });
     c.sectionOrder.forEach(function (sec) {
       var qs = c.sections[sec];
-      var done = qs.filter(function (q) { return progress[q.id]; }).length;
-      list.appendChild(el("div", {
-        class: "section-row",
-        onclick: function () { startQuiz(qs, sec); }
-      }, [
-        el("span", { class: "name" }, [sec]),
-        el("span", { class: "count" }, [qs.length + " 問" + (done ? " ・ " + done + "済" : "")])
+      var key = sectionKey(chName, sec);
+      var sdone = qs.filter(function (q) { return progress[q.id]; }).length;
+      list.appendChild(el("div", { class: "section-row stacked" }, [
+        el("div", { class: "row-head" }, [
+          el("span", { class: "name" }, [sec]),
+          el("span", { class: "count" }, [qs.length + " 問" + (sdone ? " ・ " + sdone + "済" : "")])
+        ]),
+        setControls(qs, sec, key)
       ]));
     });
     wrap.appendChild(el("h2", {}, ["単元別に解く"]));
@@ -183,16 +282,49 @@
     return wrap;
   }
 
-  function startQuiz(list, sectionLabel) {
+  function openPick(list, label, key) {
+    state.pick = { list: list, label: label, key: key, back: state.view };
+    state.view = "pick";
+    render();
+  }
+
+  function renderPick() {
+    var p = state.pick;
+    var wrap = el("div");
+    wrap.appendChild(el("div", { class: "toprow" }, [
+      el("button", { onclick: function () { state.view = p.back; render(); } }, ["← 戻る"]),
+      el("span", { class: "badge" }, [p.label])
+    ]));
+    wrap.appendChild(el("h1", {}, ["問題を選んで開始"]));
+    wrap.appendChild(el("p", { class: "lead" }, ["タップした問題から解き始めます。（✓ 前回正解 ／ ✗ 前回不正解 ／ ・ 未解答）"]));
+
+    var listEl = el("div", { class: "section-list" });
+    p.list.forEach(function (q, i) {
+      var pr = progress[q.id];
+      var mark = !pr ? "・" : (pr.lastWrong ? "✗" : "✓");
+      var markClass = !pr ? "" : (pr.lastWrong ? " wrong" : " correct");
+      listEl.appendChild(el("div", { class: "section-row pick-row", onclick: function () { startQuiz(p.list, p.label, p.key, i); } }, [
+        el("span", { class: "pick-mark" + markClass }, [mark]),
+        el("span", { class: "pick-num" }, [String(i + 1)]),
+        el("span", { class: "name" }, [q.question.slice(0, 48) + (q.question.length > 48 ? "…" : "")])
+      ]));
+    });
+    wrap.appendChild(listEl);
+    return wrap;
+  }
+
+  function startQuiz(list, label, key, startIdx) {
     state.view = "quiz";
     state.queue = state.shuffle ? shuffleArr(list) : list;
-    state.idx = 0;
+    state.idx = startIdx || 0;
     state.selected = null;
     state.answered = false;
-    state.correctCount = 0;
-    state.wrongList = [];
+    state.results = {};
+    tally();
     state.mode = "normal";
-    state.quizLabel = sectionLabel || state.chapter;
+    state.quizLabel = label || state.chapter;
+    state.sessionKey = key || null;
+    saveSession();
     render();
   }
 
@@ -205,10 +337,12 @@
     state.idx = 0;
     state.selected = null;
     state.answered = false;
-    state.correctCount = 0;
-    state.wrongList = [];
+    state.results = {};
+    tally();
     state.mode = "review";
     state.quizLabel = "間違えた問題の復習";
+    state.sessionKey = "review";
+    saveSession();
     render();
   }
 
@@ -217,7 +351,13 @@
     var wrap = el("div");
 
     wrap.appendChild(el("div", { class: "toprow" }, [
-      el("button", { onclick: function () { state.view = state.mode === "review" ? "home" : "chapter"; render(); } }, ["← 中断して戻る"]),
+      el("button", {
+        onclick: function () {
+          saveSession();
+          state.view = (state.mode === "review" || !state.chapter) ? "home" : "chapter";
+          render();
+        }
+      }, ["← 中断して戻る（続きは保存されます）"]),
       el("span", { class: "badge" }, [state.quizLabel])
     ]));
 
@@ -263,15 +403,26 @@
       wrap.appendChild(el("div", { class: "result-banner " + (isCorrect ? "correct" : "wrong") }, [
         isCorrect ? "正解です！" : "不正解（正解: " + q.answer + "）"
       ]));
-      if (q.explanation) {
+      if (q.explanation || q.hint) {
         wrap.appendChild(el("div", { class: "explain-box" }, [
           el("span", { class: "label" }, ["解説"]),
-          q.explanation
+          [q.hint, q.explanation].filter(Boolean).join("\n\n")
         ]));
       }
     }
 
     var actions = el("div", { class: "actions" });
+    if (state.idx > 0) {
+      actions.appendChild(el("button", {
+        onclick: function () {
+          state.idx--;
+          state.selected = null;
+          state.answered = false;
+          saveSession();
+          render();
+        }
+      }, ["← 前の問題"]));
+    }
     if (!state.answered) {
       actions.appendChild(el("button", {
         class: "primary",
@@ -280,28 +431,32 @@
           if (state.selected == null) return;
           state.answered = true;
           var correct = state.selected === q.answer;
-          if (correct) state.correctCount++;
-          else state.wrongList.push(q);
+          state.results[q.id] = correct;
+          tally();
           markResult(q.id, correct);
+          saveSession();
           render();
         }
       }, ["解答する"]));
-    } else {
-      var isLast = state.idx >= state.queue.length - 1;
+    }
+    var isLast = state.idx >= state.queue.length - 1;
+    if (state.answered || !isLast) {
       actions.appendChild(el("button", {
-        class: "primary",
+        class: state.answered ? "primary" : null,
         onclick: function () {
           if (isLast) {
+            clearSession(state.sessionKey);
             state.view = "result";
             render();
           } else {
             state.idx++;
             state.selected = null;
             state.answered = false;
+            saveSession();
             render();
           }
         }
-      }, [isLast ? "結果を見る" : "次の問題へ"]));
+      }, [isLast ? "結果を見る" : (state.answered ? "次の問題へ" : "スキップ →")]));
     }
     wrap.appendChild(actions);
 
@@ -309,13 +464,14 @@
   }
 
   function renderResult() {
-    var total = state.queue.length;
+    var total = state.correctCount + state.wrongList.length;
     var rate = total ? Math.round((state.correctCount / total) * 100) : 0;
     var wrap = el("div");
     wrap.appendChild(el("h1", {}, ["結果"]));
     wrap.appendChild(el("p", { class: "lead" }, [state.quizLabel]));
 
     wrap.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "summary-line" }, [el("span", {}, ["解答数"]), el("span", {}, [total + " 問（全" + state.queue.length + "問中）"])]),
       el("div", { class: "summary-line" }, [el("span", {}, ["正解数"]), el("span", {}, [state.correctCount + " / " + total])]),
       el("div", { class: "summary-line" }, [el("span", {}, ["正答率"]), el("span", {}, [rate + "%"])])
     ]));
@@ -332,10 +488,11 @@
       wrap.appendChild(card);
     }
 
+    var key = state.sessionKey;
     var actions = el("div", { class: "actions" });
-    actions.appendChild(el("button", { class: "primary", onclick: function () { startQuiz(state.queue); } }, ["もう一度同じ問題を解く"]));
+    actions.appendChild(el("button", { class: "primary", onclick: function () { startQuiz(state.queue, state.quizLabel, key, 0); } }, ["もう一度同じ問題を解く"]));
     if (state.wrongList.length > 0) {
-      actions.appendChild(el("button", { onclick: function () { startQuiz(state.wrongList, "この回の間違い直し"); } }, ["間違えた問題だけ解き直す"]));
+      actions.appendChild(el("button", { onclick: function () { startQuiz(state.wrongList, "この回の間違い直し", null, 0); } }, ["間違えた問題だけ解き直す"]));
     }
     actions.appendChild(el("button", { onclick: function () { state.view = "home"; render(); } }, ["ホームへ"]));
     wrap.appendChild(actions);
