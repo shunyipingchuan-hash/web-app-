@@ -86,6 +86,32 @@
     render();
   }
 
+  function latestSessionKey() {
+    var keys = Object.keys(sessions);
+    if (keys.length === 0) return null;
+    keys.sort(function (a, b) { return sessions[b].updated - sessions[a].updated; });
+    return keys[0];
+  }
+
+  // Shown on app launch when there is an unfinished quiz.
+  function renderWelcome() {
+    var key = latestSessionKey();
+    var s = sessions[key];
+    var wrap = el("div");
+    wrap.appendChild(el("h1", {}, ["おかえりなさい"]));
+    wrap.appendChild(el("p", { class: "lead" }, ["前回の続きがあります。"]));
+    wrap.appendChild(el("div", { class: "card resume-card" }, [
+      el("div", { class: "chapter-title" }, [s.label]),
+      el("div", { class: "chapter-meta" }, [
+        s.ids.length + " 問中 " + (s.idx + 1) + " 問目で中断 ・ ここまで正解 " + (s.correctCount || 0) + " 問"
+      ]),
+      el("div", { class: "actions" }, [
+        el("button", { class: "primary", onclick: function () { resumeSession(key); } }, ["▶ 続きから再開する"]),
+        el("button", { onclick: function () { state.view = "home"; render(); } }, ["ホームへ"])
+      ])
+    ]));
+    return wrap;
+  }
   function sessionText(s) {
     return (s.idx + 1) + " / " + s.ids.length + " 問目から";
   }
@@ -170,6 +196,7 @@
     else if (state.view === "pick") root.appendChild(renderPick());
     else if (state.view === "quiz") root.appendChild(renderQuiz());
     else if (state.view === "result") root.appendChild(renderResult());
+    else if (state.view === "welcome") root.appendChild(renderWelcome());
     window.scrollTo(0, 0);
   }
 
@@ -505,6 +532,7 @@
       "問題データがまだ読み込まれていません。data/chapter1.js 〜 chapter4.js を確認してください。"
     ]));
   } else {
+    if (latestSessionKey()) state.view = "welcome";
     render();
   }
 })();
