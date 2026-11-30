@@ -23,6 +23,7 @@ var FIGURES = {
   "ch2-073": "figures/ch2-073.jpg",
   "ch2-086": "figures/ch2-086.jpg",
   "ch3-002": "figures/ch3-002.jpg",
+  "ch3-002b": "figures/ch3-002b.jpg",
   "ch4-018": "figures/ch4-018.jpg",
   "ch2-062": "figures/ch2-061.jpg"
 };
