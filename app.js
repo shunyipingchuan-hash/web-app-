@@ -397,6 +397,14 @@
     ]));
     wrap.appendChild(el("div", { class: "q-text" }, [q.question]));
 
+    var fig = (typeof FIGURES !== "undefined") ? FIGURES[q.id] : null;
+    if (fig) {
+      wrap.appendChild(el("figure", { class: "q-figure", onclick: function () { openZoom(fig); } }, [
+        el("img", { src: fig, alt: "問題の図", loading: "eager" }),
+        el("figcaption", {}, ["タップで拡大"])
+      ]));
+    }
+
     var choicesWrap = el("div");
     q.choices.forEach(function (choiceText, i) {
       var n = i + 1;
@@ -488,6 +496,15 @@
     wrap.appendChild(actions);
 
     return wrap;
+  }
+
+  // Full-screen figure viewer (pinch-zoom works natively on the image).
+  function openZoom(src) {
+    var overlay = el("div", { class: "zoom-overlay", onclick: function () { overlay.remove(); } }, [
+      el("img", { src: src, alt: "問題の図（拡大）" }),
+      el("button", { class: "zoom-close" }, ["✕ 閉じる"])
+    ]);
+    document.body.appendChild(overlay);
   }
 
   function renderResult() {

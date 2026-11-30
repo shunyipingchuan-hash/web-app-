@@ -1,0 +1,28 @@
+// 問題ID → 図の画像（PDFから切り出し）
+var FIGURES = {
+  "ch2-004": "figures/ch2-004.jpg",
+  "ch2-011": "figures/ch2-011.jpg",
+  "ch2-012": "figures/ch2-012.jpg",
+  "ch2-014": "figures/ch2-014.jpg",
+  "ch2-034": "figures/ch2-034.jpg",
+  "ch2-039": "figures/ch2-039.jpg",
+  "ch2-040": "figures/ch2-040.jpg",
+  "ch2-041": "figures/ch2-041.jpg",
+  "ch2-043": "figures/ch2-043.jpg",
+  "ch2-044": "figures/ch2-044.jpg",
+  "ch2-045": "figures/ch2-045.jpg",
+  "ch2-046": "figures/ch2-046.jpg",
+  "ch2-047": "figures/ch2-047.jpg",
+  "ch2-048": "figures/ch2-048.jpg",
+  "ch2-051": "figures/ch2-051.jpg",
+  "ch2-061": "figures/ch2-061.jpg",
+  "ch2-063": "figures/ch2-063.jpg",
+  "ch2-065": "figures/ch2-065.jpg",
+  "ch2-071": "figures/ch2-071.jpg",
+  "ch2-072": "figures/ch2-072.jpg",
+  "ch2-073": "figures/ch2-073.jpg",
+  "ch2-086": "figures/ch2-086.jpg",
+  "ch3-002": "figures/ch3-002.jpg",
+  "ch4-018": "figures/ch4-018.jpg",
+  "ch2-062": "figures/ch2-061.jpg"
+};
